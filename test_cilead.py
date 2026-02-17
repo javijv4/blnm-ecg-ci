@@ -13,8 +13,8 @@ import matplotlib.pyplot as plt
 
 # Import custom modules
 from src.InOut import read_pkl
-from src.BLNM import build_BLNM, dimensionalize, loss_MSE_BLNM
-from src.Utils import adimensionalize_dataset, read_training_loss
+from src.BLNM import build_BLNM, loss_MSE_BLNM
+from src.Utils import resample_dataset, read_training_loss, dimensionalize
 
 # Check for GPU availability
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -82,23 +82,20 @@ for idx in range(num_simulations):
     times_adim[0, :, idx] = times / tspan[1]
 
 # Adimensionalize dataset
-times_adim, params_adim, outputs_adim = adimensionalize_dataset(dataset, resample_dt)
+times_adim, params_adim, outputs_adim = resample_dataset(dataset, resample_dt)
 num_params = params_adim.shape[0]
 num_outs = outputs_adim.shape[0]
 
-# Calculate maximum and minimum of parameters and outputs from the dataset
-params_min = np.min(params_adim, axis=(1, 2), keepdims=True)
-params_max = np.max(params_adim, axis=(1, 2), keepdims=True)
-
-out_min = np.min(outputs_adim, axis=(1, 2), keepdims=True)
-out_max = np.max(outputs_adim, axis=(1, 2), keepdims=True)
+# Get the ranges from the dataset (these are the original min/max before normalization)
+param_ranges = dataset['param_ranges']  # Shape: (num_params, 2)
+output_ranges = dataset['output_ranges']  # Shape: (num_outs, 2)
 
 # Splitting between training and testing set.
 # Convert Python range to list for indexing
 indices_list = list(indices)
 times_test = times_adim[:, :, indices_list]
 params_test = params_adim[:, :, indices_list]
-outputs_test = dimensionalize(outputs_adim[:, :, indices_list], out_min, out_max)
+outputs_test = dimensionalize(outputs_adim[:, :, indices_list], output_ranges)
 
 # Convert to torch tensors and move to device
 times_test_t = torch.from_numpy(times_test).double().to(device)
@@ -112,7 +109,7 @@ with torch.no_grad():
 # Move back to CPU and convert to numpy
 history_adim = history_adim.cpu().numpy()
 num_states = history_adim.shape[0]
-outputs_BLNM = dimensionalize(history_adim[:num_outs, :, :], out_min, out_max)
+outputs_BLNM = dimensionalize(history_adim[:num_outs, :, :], output_ranges)
 
 # Compute testing loss function (MSE).
 test_loss = loss_MSE_BLNM(NN, times_test_t, params_test_t, outputs_test_adim_t)

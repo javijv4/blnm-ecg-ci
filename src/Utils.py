@@ -144,7 +144,122 @@ def interpolate_spline(vector, times, times_interp):
     return vector_interp
 
 
-def adimensionalize_dataset(dataset, resample_dt):
+def adimensionalize(data, ranges):
+    """
+    Transform a 2D matrix or 3D tensor into the adimensional range [-1, 1] using ranges.
+    
+    Parameters:
+    -----------
+    data : np.ndarray or torch.Tensor
+        2D matrix with shape (num_vars, num_times) or 
+        3D tensor with shape (num_vars, num_times, num_samples)
+    ranges : np.ndarray
+        Array with shape (num_vars, 2) where ranges[:, 0] contains minimum values
+        and ranges[:, 1] contains maximum values for each variable
+        
+    Returns:
+    --------
+    np.ndarray or torch.Tensor
+        Adimensionalized data in range [-1, 1]
+    """
+    # Extract min and max from ranges
+    data_min = ranges[:, 0]
+    data_max = ranges[:, 1]
+    
+    # Reshape min/max to broadcast correctly
+    if data.ndim == 2:
+        # 2D case: (num_vars, num_times)
+        data_min = data_min.reshape(-1, 1)
+        data_max = data_max.reshape(-1, 1)
+    elif data.ndim == 3:
+        # 3D case: (num_vars, num_times, num_samples)
+        data_min = data_min.reshape(-1, 1, 1)
+        data_max = data_max.reshape(-1, 1, 1)
+    else:
+        raise ValueError(f"Data must be 2D or 3D, got {data.ndim}D")
+    
+    # Handle division by zero (when min == max)
+    range_diff = data_max - data_min
+    if isinstance(data, np.ndarray):
+        # If min == max, set result to 0 (middle of [-1, 1] range)
+        mask = (range_diff == 0)
+        result = (2.0 * data - data_min - data_max) / np.where(mask, 1.0, range_diff)
+        result = np.where(mask, 0.0, result)
+        return result
+    else:
+        import torch
+        # If min == max, set result to 0 (middle of [-1, 1] range)
+        mask = (range_diff == 0)
+        range_diff_safe = torch.where(mask, torch.tensor(1.0, dtype=range_diff.dtype, device=range_diff.device), range_diff)
+        result = (2.0 * data - data_min - data_max) / range_diff_safe
+        result = torch.where(mask, torch.tensor(0.0, dtype=result.dtype, device=result.device), result)
+        return result
+
+
+def dimensionalize(data, ranges):
+    """
+    Transform a 2D matrix or 3D tensor from adimensional range [-1, 1] back to original range using ranges.
+    
+    Parameters:
+    -----------
+    data : np.ndarray or torch.Tensor
+        2D matrix with shape (num_vars, num_times) or 
+        3D tensor with shape (num_vars, num_times, num_samples)
+        Data should be in adimensional range [-1, 1]
+    ranges : np.ndarray
+        Array with shape (num_vars, 2) where ranges[:, 0] contains minimum values
+        and ranges[:, 1] contains maximum values for each variable
+        
+    Returns:
+    --------
+    np.ndarray or torch.Tensor
+        Dimensionalized data in original range
+    """
+    # Extract min and max from ranges
+    data_min = ranges[:, 0]
+    data_max = ranges[:, 1]
+    
+    # Reshape min/max to broadcast correctly
+    if data.ndim == 2:
+        # 2D case: (num_vars, num_times)
+        data_min = data_min.reshape(-1, 1)
+        data_max = data_max.reshape(-1, 1)
+    elif data.ndim == 3:
+        # 3D case: (num_vars, num_times, num_samples)
+        data_min = data_min.reshape(-1, 1, 1)
+        data_max = data_max.reshape(-1, 1, 1)
+    else:
+        raise ValueError(f"Data must be 2D or 3D, got {data.ndim}D")
+    
+    # Dimensionalize: (min + max + (max - min) * data) / 2.0
+    return (data_min + data_max + (data_max - data_min) * data) / 2.0
+
+
+def resample_dataset(dataset, resample_dt):
+    """
+    Resample/interpolate dataset to a new time resolution.
+    Note: This function does NOT adimensionalize - it assumes data is already adimensionalized.
+    The dataset parameters and outputs should already be in adimensional range [-1, 1].
+    
+    Parameters:
+    -----------
+    dataset : dict
+        Dictionary containing:
+        - 'num': number of simulations
+        - 'times': original time vector
+        - 'parameters': parameters array (already adimensionalized)
+        - 'outputs': outputs array (already adimensionalized)
+    resample_dt : float
+        New time step for resampling
+        
+    Returns:
+    --------
+    tuple
+        (times_adim, params_adim, outputs_adim) where:
+        - times_adim: adimensionalized time (shape: (1, num_times, num_simulations))
+        - params_adim: resampled parameters (shape: (num_params, num_times, num_simulations))
+        - outputs_adim: resampled outputs (shape: (num_outs, num_times, num_simulations))
+    """
     num_simulations = dataset["num"]
     
     # Import times in the original range [0, 300] milliseconds.

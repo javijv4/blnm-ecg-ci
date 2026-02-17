@@ -17,7 +17,7 @@ import sys
 # Import custom modules
 from src.InOut import read_pkl
 from src.BLNM import build_BLNM, loss_MSE_BLNM, loss_grad_initparams_BLNM
-from src.Utils import interpolate_linear, adimensionalize_dataset
+from src.Utils import interpolate_linear, resample_dataset
 
 # Set random seed for reproducibility
 seed = 1
@@ -69,16 +69,20 @@ num_test = len(test_indices)
 num_samples = num_train + num_test
 
 # Adimensionalize dataset
-times_adim, params_adim, outputs_adim = adimensionalize_dataset(dataset, resample_dt)
+times_adim, params_adim, outputs_adim = resample_dataset(dataset, resample_dt)
 num_params = params_adim.shape[0]
 num_outs = outputs_adim.shape[0]
 
-# Calculate maximum and minimum of parameters and outputs from the dataset
-params_min = np.min(params_adim, axis=(1, 2), keepdims=True)
-params_max = np.max(params_adim, axis=(1, 2), keepdims=True)
+# Get the ranges from the dataset (these are the original min/max before normalization)
+param_ranges = dataset['param_ranges']  # Shape: (num_params, 2)
+output_ranges = dataset['output_ranges']  # Shape: (num_outs, 2)
 
-out_min = np.min(outputs_adim, axis=(1, 2), keepdims=True)
-out_max = np.max(outputs_adim, axis=(1, 2), keepdims=True)
+# Reshape ranges for use with dimensionalize/adimensionalize functions
+params_min = param_ranges[:, 0].reshape(-1, 1, 1)
+params_max = param_ranges[:, 1].reshape(-1, 1, 1)
+
+out_min = output_ranges[:, 0].reshape(-1, 1, 1)
+out_max = output_ranges[:, 1].reshape(-1, 1, 1)
 
 # Get time span from dataset
 tspan = times_adim[0, :, 0]
@@ -203,9 +207,8 @@ def train(config):
         f"Best Testing Loss: {best_test_loss:.4f}"
     )
 
-    AT_predictions_dir = f"{os.path.dirname(os.getcwd())}/AT_predictions"
-    os.makedirs(AT_predictions_dir, exist_ok=True)
-    AT_results = f"{AT_predictions_dir}/AT_results_cilead.txt"
+
+    loss_results = f"{output_folder}/loss_{num_states}_disentanglement{disentanglement_level}_train-indices{train_indices.start}:{train_indices.stop-1}_cilead.txt"
 
     save_txt(
         epochs_list,
@@ -214,7 +217,7 @@ def train(config):
         best_train_loss,
         best_test_loss,
         config,
-        AT_results,
+        loss_results,
     )
 
     return model, best_train_loss, best_test_loss

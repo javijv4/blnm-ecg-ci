@@ -4,6 +4,7 @@ import pickle
 from glob import glob
 
 import numpy as np
+from src.Utils import adimensionalize
 
 
 def read_ecgs(path_to_sims_folder, parameters, selected_params=None):
@@ -65,33 +66,40 @@ def read_ecgs(path_to_sims_folder, parameters, selected_params=None):
         for j in range(num_params):
             params_expanded[j, :, i] = parameters[i, j]
 
-    # Normalize parameters to [-1, 1]
-    for j in range(num_params):
-        min_val = np.min(params_expanded[j, :, :])
-        max_val = np.max(params_expanded[j, :, :])
-        if max_val > min_val:
-            params_expanded[j, :, :] = 2 * (params_expanded[j, :, :] - min_val) / (max_val - min_val) - 1
-        else:
-            params_expanded[j, :, :] = 0.0
+    # Store min/max ranges for parameters
+    param_ranges = np.zeros((num_params, 2))  # (:, 0) is min, (:, 1) is max
     
-    # Normalize outputs to [-1, 1]
+    # Compute ranges for parameters
+    for j in range(num_params):
+        param_ranges[j, 0] = np.min(params_expanded[j, :, :])
+        param_ranges[j, 1] = np.max(params_expanded[j, :, :])
+    
+    # Adimensionalize parameters to [-1, 1]
+    params_expanded = adimensionalize(params_expanded, param_ranges)
+    
+    # Store min/max ranges for 12-lead outputs
+    ecg_12lead_ranges = np.zeros((ecg_12lead_data.shape[0], 2))
+    
+    # Compute ranges for 12-lead outputs
     for j in range(ecg_12lead_data.shape[0]):
-        min_val = np.min(ecg_12lead_data[j, :, :])
-        max_val = np.max(ecg_12lead_data[j, :, :])
-        if max_val > min_val:
-            ecg_12lead_data[j, :, :] = 2 * (ecg_12lead_data[j, :, :] - min_val) / (max_val - min_val) - 1
-        else:
-            ecg_12lead_data[j, :, :] = 0.0
+        ecg_12lead_ranges[j, 0] = np.min(ecg_12lead_data[j, :, :])
+        ecg_12lead_ranges[j, 1] = np.max(ecg_12lead_data[j, :, :])
+    
+    # Adimensionalize 12-lead outputs to [-1, 1]
+    ecg_12lead_data = adimensionalize(ecg_12lead_data, ecg_12lead_ranges)
 
+    # Store min/max ranges for CI-lead outputs
+    ecg_cilead_ranges = np.zeros((ecg_cilead_data.shape[0], 2))
+    
+    # Compute ranges for CI-lead outputs
     for j in range(ecg_cilead_data.shape[0]):
-        min_val = np.min(ecg_cilead_data[j, :, :])
-        max_val = np.max(ecg_cilead_data[j, :, :])
-        if max_val > min_val:
-            ecg_cilead_data[j, :, :] = 2 * (ecg_cilead_data[j, :, :] - min_val) / (max_val - min_val) - 1
-        else:
-            ecg_cilead_data[j, :, :] = 0.0
+        ecg_cilead_ranges[j, 0] = np.min(ecg_cilead_data[j, :, :])
+        ecg_cilead_ranges[j, 1] = np.max(ecg_cilead_data[j, :, :])
+    
+    # Adimensionalize CI-lead outputs to [-1, 1]
+    ecg_cilead_data = adimensionalize(ecg_cilead_data, ecg_cilead_ranges)
 
-    return time, ecg_12lead_data, ecg_cilead_data, params_expanded
+    return time, ecg_12lead_data, ecg_cilead_data, params_expanded, param_ranges, ecg_12lead_ranges, ecg_cilead_ranges
     
 
 ref_dataset = "../BLNM_og/12lead/data/ECGs_HLHS.pkl"
@@ -120,19 +128,23 @@ os.makedirs(dataset_fldr, exist_ok=True)
 # Read parameter combinations
 parameters = np.loadtxt(f'{sims_fldr}/data/parameter_combinations.txt')
 
-time, ecg_12lead_data, ecg_cilead_data, params_expanded = read_ecgs(sims_fldr, parameters, selected_params)
+time, ecg_12lead_data, ecg_cilead_data, params_expanded, param_ranges, ecg_12lead_ranges, ecg_cilead_ranges = read_ecgs(sims_fldr, parameters, selected_params)
 dataset_12lead = {
     'num': ecg_12lead_data.shape[2],
     'times': time,
     'parameters': params_expanded,
-    'outputs': ecg_12lead_data
+    'outputs': ecg_12lead_data,
+    'param_ranges': param_ranges,
+    'output_ranges': ecg_12lead_ranges
 }
 
 dataset_cilead = {
     'num': ecg_cilead_data.shape[2],
     'times': time,
     'parameters': params_expanded,
-    'outputs': ecg_cilead_data
+    'outputs': ecg_cilead_data,
+    'param_ranges': param_ranges,
+    'output_ranges': ecg_cilead_ranges
 }
 
 with open(f'{dataset_fldr}/{prefix}dataset_12lead.pkl', 'wb') as f:
@@ -142,14 +154,14 @@ with open(f'{dataset_fldr}/{prefix}dataset_cilead.pkl', 'wb') as f:
     pickle.dump(dataset_cilead, f)
 
 
-import matplotlib.pyplot as plt
-fig, axes = plt.subplots(1, 2, figsize=(12, 4))
-axes[0].plot(data['outputs'][0])
-axes[0].set_title('Example Data')
-axes[1].plot(dataset_12lead['outputs'][0])
-axes[1].set_title('New Simulation')
-axes[0].set_xlabel('Time Steps')
-axes[1].set_xlabel('Time Steps')
-axes[0].set_ylabel('ECG Signal')
-axes[1].set_ylabel('ECG Signal')
-plt.savefig(f'example_ecg_comparison.png', dpi=300)
+# import matplotlib.pyplot as plt
+# fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+# axes[0].plot(data['outputs'][0])
+# axes[0].set_title('Example Data')
+# axes[1].plot(dataset_12lead['outputs'][0])
+# axes[1].set_title('New Simulation')
+# axes[0].set_xlabel('Time Steps')
+# axes[1].set_xlabel('Time Steps')
+# axes[0].set_ylabel('ECG Signal')
+# axes[1].set_ylabel('ECG Signal')
+# plt.savefig(f'example_ecg_comparison.png', dpi=300)
